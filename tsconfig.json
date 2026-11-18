@@ -21,6 +21,7 @@
     "skipLibCheck": false
   },
   "include": [
+    "my-prs.ts",
     "server.ts",
     "app.tsx",
     "components",

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { MY_PR_STATES, myPrState } from "./my-prs";
 
 const prSchema = z.object({
   id: z.string(),
@@ -45,6 +46,29 @@ const teamIdSchema = z
   .toLowerCase()
   .regex(/^[\w.-]+\/[\w.-]+$/);
 
+const myPrSchema = z.object({
+  id: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  repo: z.string(),
+  isDraft: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  additions: z.number(),
+  deletions: z.number(),
+  changedFiles: z.number(),
+  excerpt: z.string(),
+  checks: z.enum(["success", "failure", "pending", "none"]),
+  reviewDecision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED", "NONE"]),
+  mergeState: z.string(),
+  approvals: z.number(),
+  approvedBy: z.array(z.string()),
+  changesRequestedBy: z.array(z.string()),
+  pendingReviewers: z.array(z.string()),
+});
+export type MyPullRequest = z.infer<typeof myPrSchema>;
+
 const snapshotSchema = z.object({
   login: z.string().nullable(),
   teams: z.array(z.string()),
@@ -56,6 +80,7 @@ const snapshotSchema = z.object({
   error: z.string().nullable(),
   refreshing: z.boolean(),
   pullRequests: z.array(prSchema),
+  myPullRequests: z.array(myPrSchema),
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
@@ -89,6 +114,7 @@ const prDetailSchema = z.object({
   baseRef: z.string(),
   headRef: z.string(),
   myReview: z.string().nullable(),
+  viewerIsAuthor: z.boolean(),
   files: z.array(prFileSchema),
 });
 export type PrDetail = z.infer<typeof prDetailSchema>;
@@ -120,6 +146,33 @@ export const QUEUE_CHANGED = "queue-changed";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REREVIEW_WINDOW_DAYS = 14;
 const STALE_ON_OPEN_MS = 60_000;
+
+// mergeStateStatus is costly for GitHub to compute: 50 PRs per page answered
+// 502, 25 per page takes about 7 seconds.
+const MY_PRS_PAGE = 25;
+const MY_PRS_MAX_PAGES = 4;
+const MY_PRS_QUERY = `
+query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: ${MY_PRS_PAGE}, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        id number title url isDraft createdAt updatedAt additions deletions changedFiles
+        reviewDecision mergeStateStatus bodyText
+        repository { nameWithOwner }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
+        reviewRequests(first: 30) {
+          nodes { requestedReviewer {
+            __typename
+            ... on User { login }
+            ... on Team { slug }
+          } }
+        }
+      }
+    }
+  }
+}`;
 
 const SEARCH_QUERY = `
 query($q: String!, $me: String!) {
@@ -319,6 +372,7 @@ export default async function plugin(bb: BbPluginApi) {
       repo,
       number,
       myReview: mine.at(-1)?.state ?? null,
+      viewerIsAuthor: pr.author.toLowerCase() === me,
       files,
     };
   }
@@ -355,6 +409,91 @@ export default async function plugin(bb: BbPluginApi) {
       });
     void refresh();
     return JSON.parse(out) as { state: string; url: string };
+  }
+
+  type RawMyPr = {
+    id: string;
+    number: number;
+    title: string;
+    url: string;
+    isDraft: boolean;
+    createdAt: string;
+    updatedAt: string;
+    additions: number;
+    deletions: number;
+    changedFiles: number;
+    reviewDecision: string | null;
+    mergeStateStatus: string;
+    bodyText: string;
+    repository: { nameWithOwner: string };
+    commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+    latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[] };
+    reviewRequests: {
+      nodes: { requestedReviewer: { login?: string; slug?: string } | null }[];
+    };
+  };
+
+  async function fetchMyPrs(): Promise<MyPullRequest[]> {
+    const q = "is:pr is:open archived:false author:@me sort:updated-desc";
+    const raws: RawMyPr[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < MY_PRS_MAX_PAGES; page++) {
+      const args = ["api", "graphql", "-f", `query=${MY_PRS_QUERY}`, "-f", `q=${q}`];
+      if (after) args.push("-f", `after=${after}`);
+      const parsed = JSON.parse(await gh(args)) as {
+        data: {
+          search: {
+            pageInfo: { hasNextPage: boolean; endCursor: string | null };
+            nodes: Partial<RawMyPr>[];
+          };
+        };
+      };
+      const { pageInfo, nodes } = parsed.data.search;
+      raws.push(...nodes.filter((node): node is RawMyPr => typeof node.id === "string"));
+      if (!pageInfo.hasNextPage || !pageInfo.endCursor) break;
+      after = pageInfo.endCursor;
+    }
+    return raws.map((raw) => {
+      const reviews = raw.latestOpinionatedReviews.nodes;
+      const by = (state: string) =>
+        reviews
+          .filter((review) => review.state === state && review.author)
+          .map((review) => review.author!.login);
+      const decision = raw.reviewDecision ?? "NONE";
+      const checkState = raw.commits.nodes[0]?.commit.statusCheckRollup?.state;
+      return {
+        id: raw.id,
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        repo: raw.repository.nameWithOwner,
+        isDraft: raw.isDraft,
+        createdAt: raw.createdAt,
+        updatedAt: raw.updatedAt,
+        additions: raw.additions,
+        deletions: raw.deletions,
+        changedFiles: raw.changedFiles,
+        excerpt: raw.bodyText.replace(/\s+/g, " ").trim().slice(0, 240),
+        checks:
+          checkState === undefined || checkState === null
+            ? "none"
+            : checkState === "SUCCESS"
+              ? "success"
+              : checkState === "FAILURE" || checkState === "ERROR"
+                ? "failure"
+                : "pending",
+        reviewDecision: (["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"].includes(decision)
+          ? decision
+          : "NONE") as MyPullRequest["reviewDecision"],
+        mergeState: raw.mergeStateStatus,
+        approvals: by("APPROVED").length,
+        approvedBy: by("APPROVED"),
+        changesRequestedBy: by("CHANGES_REQUESTED"),
+        pendingReviewers: raw.reviewRequests.nodes
+          .map((node) => node.requestedReviewer?.login ?? node.requestedReviewer?.slug ?? null)
+          .filter((name): name is string => name !== null),
+      } satisfies MyPullRequest;
+    });
   }
 
   async function teamMembers(team: string): Promise<string[]> {
@@ -400,8 +539,13 @@ export default async function plugin(bb: BbPluginApi) {
   async function loadCachedSnapshot(): Promise<Partial<Snapshot>> {
     const cached = await bb.storage.kv.get<Snapshot>("snapshot");
     if (!cached) return {};
-    const valid = z.array(prSchema).safeParse(cached.pullRequests).success;
-    return valid ? cached : { ...cached, pullRequests: [] };
+    const validPrs = z.array(prSchema).safeParse(cached.pullRequests).success;
+    const validMine = z.array(myPrSchema).safeParse(cached.myPullRequests).success;
+    return {
+      ...cached,
+      pullRequests: validPrs ? cached.pullRequests : [],
+      myPullRequests: validMine ? cached.myPullRequests : [],
+    };
   }
 
   let snapshot: Snapshot = {
@@ -412,6 +556,7 @@ export default async function plugin(bb: BbPluginApi) {
     fetchedAt: null,
     error: null,
     pullRequests: [],
+    myPullRequests: [],
     ...(await loadCachedSnapshot()),
     teams,
     teamMaxAgeDays,
@@ -447,6 +592,10 @@ export default async function plugin(bb: BbPluginApi) {
 
     // Search per selected team: review-requested:@me also matches every team
     // you belong to, including org-wide teams, and makes GitHub answer 502.
+    const myPrsPromise = fetchMyPrs().catch((error: unknown) => {
+      bb.log.warn(`my PRs lookup failed, keeping the last list: ${String(error)}`);
+      return snapshot.myPullRequests;
+    });
     const [direct, teamResults, reviewedByMe] = await Promise.all([
       searchPrs(`${base} user-review-requested:@me`, login),
       config.includeTeamRequests
@@ -554,6 +703,7 @@ export default async function plugin(bb: BbPluginApi) {
       error: null,
       refreshing: false,
       pullRequests: [...direct.map((raw) => toPr(raw, "you")), ...rereviews, ...recentTeamOnly],
+      myPullRequests: await myPrsPromise,
     };
   }
 
@@ -672,6 +822,7 @@ export default async function plugin(bb: BbPluginApi) {
     "Usage:",
     "  bb review-queue [list] [--json]   Show open PRs waiting for your review",
     "  bb review-queue refresh [--json]  Fetch from GitHub now, then show the queue",
+    "  bb review-queue mine [--json]     Show your own open PRs, grouped by state",
     "  bb review-queue teams [--json]    List your GitHub teams; [x] marks your team",
     "  bb review-queue teams set <org/slug>[,<org/slug>...]  Choose your team (use \"\" to clear)",
     "  bb review-queue team-age <days|all>  Hide team review requests older than <days>",
@@ -730,6 +881,11 @@ export default async function plugin(bb: BbPluginApi) {
         usage: "bb review-queue list [--json]",
       },
       {
+        name: "mine",
+        summary: "Show your own open PRs, grouped by state",
+        usage: "bb review-queue mine [--json]",
+      },
+      {
         name: "team-age",
         summary: "Hide team review requests waiting longer than <days>, or show all",
         usage: "bb review-queue team-age <days|all> [--json]",
@@ -749,6 +905,29 @@ export default async function plugin(bb: BbPluginApi) {
       const json = argv.includes("--json");
       const [command, ...args] = argv.filter((arg) => arg !== "--json");
       if (command === "help" || command === "--help") return { exitCode: 0, stdout: usage };
+      if (command === "mine") {
+        const mine = snapshot.myPullRequests;
+        if (json) return { exitCode: 0, stdout: JSON.stringify(mine) };
+        const lines = [`Fetched ${snapshot.fetchedAt ?? "never"} for @${snapshot.login ?? "?"}`];
+        for (const state of MY_PR_STATES) {
+          const prs = mine.filter((pr) => myPrState(pr) === state.id);
+          lines.push("", `${state.title} (${prs.length})`);
+          for (const pr of prs.slice(0, 50)) {
+            const notes = [
+              pr.mergeState === "DIRTY" ? "conflicts" : null,
+              pr.mergeState === "BEHIND" ? "behind base" : null,
+              pr.checks === "failure" ? "CI failing" : null,
+              pr.changesRequestedBy.length > 0
+                ? `changes requested by ${pr.changesRequestedBy.join(", ")}`
+                : null,
+              pr.approvals > 0 ? `${pr.approvals} approved` : null,
+              pr.pendingReviewers.length > 0 ? `waiting on ${pr.pendingReviewers.join(", ")}` : null,
+            ].filter(Boolean);
+            lines.push(`  ${pr.repo}#${pr.number}  ${pr.title}${notes.length ? `  [${notes.join("; ")}]` : ""}`);
+          }
+        }
+        return { exitCode: 0, stdout: lines.join("\n") };
+      }
       if (command === "team-age") {
         const value = args[0];
         const days = value === "all" ? null : Number(value);

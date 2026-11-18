@@ -23,6 +23,10 @@ npm install
 bb plugin install .
 ```
 
+## My PRs
+
+The **My PRs** tab lists your own open PRs in four columns: **Needs your action** (changes requested, failing CI, conflicts, or behind the base branch), **Waiting for review**, **Ready to merge** (GitHub says it can merge) and **Drafts**. Each card shows the repo, CI, approvals and who it waits on. Filter by repo at the top. `bb review-queue mine` prints the same groups.
+
 ## Review in bb
 
 Click a PR title or its **Review** button to open it inside bb: the description, every changed file in bb's diff viewer (unified or split), and a review box with **Approve**, **Request changes** and **Comment**. The review is sent with your `gh` login and recorded against the commit you were looking at. If new commits arrived in the meantime, GitHub shows your review as being on that older commit. The arrow icon opens the PR on GitHub instead.

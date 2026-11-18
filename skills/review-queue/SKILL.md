@@ -21,6 +21,7 @@ groups:
 | --- | --- |
 | `bb review-queue list` | Show the cached queue. |
 | `bb review-queue refresh` | Fetch from GitHub now, then show the queue. |
+| `bb review-queue mine` | Show the user's own open PRs grouped by state: needs action, waiting for review, ready to merge, drafts. |
 | `bb review-queue teams` | List the user's GitHub teams; `[x]` marks the ones that count as their team. |
 | `bb review-queue teams set <org/slug>[,...]` | Choose the user's team. Only do this when the user asks. |
 | `bb review-queue team-age <days\|all>` | Hide team review requests older than `<days>` (default 30). Only do this when the user asks. |

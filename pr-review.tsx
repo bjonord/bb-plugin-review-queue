@@ -122,12 +122,18 @@ function ReviewBox({
         <textarea
           value={body}
           onChange={(event) => setBody(event.target.value)}
-          placeholder="Leave a comment (needed for Request changes and Comment)"
+          placeholder={
+            detail.viewerIsAuthor
+              ? "Leave a comment on your PR"
+              : "Leave a comment (needed for Request changes and Comment)"
+          }
           aria-label="Review comment"
           rows={2}
           className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         />
         <div className="flex flex-wrap items-center gap-2">
+          {detail.viewerIsAuthor ? null : (
+          <>
           <Button
             size="sm"
             onClick={() => submit("APPROVE")}
@@ -147,6 +153,8 @@ function ReviewBox({
             <Icon name="FileX" className="size-4" />
             {pending === "REQUEST_CHANGES" ? "Sending…" : "Request changes"}
           </Button>
+          </>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -214,7 +222,8 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
     load();
   }, [load]);
 
-  const back = () => navigate.toPluginPanel("queue");
+  const back = () =>
+    navigate.toPluginPanel("queue", { subPath: detail?.viewerIsAuthor ? "mine" : "" });
 
   const additions = detail?.files.reduce((sum, file) => sum + file.additions, 0) ?? 0;
   const deletions = detail?.files.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
@@ -230,7 +239,7 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
             className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <Icon name="ArrowLeft" className="size-3.5" />
-            Review queue
+            {detail?.viewerIsAuthor ? "My PRs" : "Review queue"}
           </button>
           {error ? (
             <p role="alert" className="text-sm text-destructive">
