@@ -231,16 +231,28 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto box-border w-full max-w-[1600px] space-y-4 p-4 md:p-5">
+      <div className="shrink-0 border-b border-border bg-background px-4 py-2 md:px-5">
+        <div className="mx-auto flex max-w-[1600px] items-center gap-3 text-xs">
           <button
             type="button"
             onClick={back}
-            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <Icon name="ArrowLeft" className="size-3.5" />
             {detail?.viewerIsAuthor ? "My PRs" : "Review queue"}
           </button>
+          {detail ? (
+            <span className="min-w-0 truncate text-muted-foreground" title={detail.title}>
+              <span className="font-mono">
+                {detail.repo.split("/")[1]} #{detail.number}
+              </span>{" "}
+              · {detail.title}
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto box-border w-full max-w-[1600px] space-y-4 p-4 md:p-5">
           {error ? (
             <p role="alert" className="text-sm text-destructive">
               {error}

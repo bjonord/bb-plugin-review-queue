@@ -689,6 +689,9 @@ export default async function plugin(bb: BbPluginApi) {
       .filter(
         (pr) =>
           pr.newCommitsSinceMyReview &&
+          // An approval that GitHub did not dismiss still counts, so a push
+          // after it does not need me. A dismissed one reads DISMISSED here.
+          pr.myLastReview !== "APPROVED" &&
           new Date(pr.requestedAt ?? 0).getTime() >= Date.now() - REREVIEW_WINDOW_DAYS * DAY_MS,
       );
 
