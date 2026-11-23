@@ -672,9 +672,25 @@ export default async function plugin(bb: BbPluginApi) {
       };
     }
 
+    // GitHub's search index lags a review by a minute or more, so a PR I just
+    // approved still matches review-requested searches. The PR's own reviews
+    // are live, so drop it when my approval or change request is newer than
+    // the latest request.
+    function handledByMe(raw: RawPr, pr: PullRequest): boolean {
+      const review = raw.myReviews.nodes.at(-1);
+      if (!review?.submittedAt) return false;
+      if (review.state !== "APPROVED" && review.state !== "CHANGES_REQUESTED") return false;
+      return pr.requestedAt === null || review.submittedAt >= pr.requestedAt;
+    }
+    const directPrs = direct
+      .map((raw) => ({ raw, pr: toPr(raw, "you") }))
+      .filter(({ raw, pr }) => !handledByMe(raw, pr))
+      .map(({ pr }) => pr);
     const teamOnly = anyRequest
       .filter((raw) => !directIds.has(raw.id))
-      .map((raw) => toPr(raw, "team"))
+      .map((raw) => ({ raw, pr: toPr(raw, "team") }))
+      .filter(({ raw, pr }) => !handledByMe(raw, pr))
+      .map(({ pr }) => pr)
       .filter((pr) => pr.requestedTeams.some((team) => teamKeys.has(`team:${team}`)));
     const cutoff =
       teamMaxAgeDays === null ? null : Date.now() - teamMaxAgeDays * 24 * 60 * 60 * 1000;
@@ -682,7 +698,7 @@ export default async function plugin(bb: BbPluginApi) {
       cutoff === null
         ? teamOnly
         : teamOnly.filter((pr) => new Date(pr.requestedAt ?? pr.createdAt).getTime() >= cutoff);
-    const listedIds = new Set([...directIds, ...teamOnly.map((pr) => pr.id)]);
+    const listedIds = new Set([...directPrs, ...teamOnly].map((pr) => pr.id));
     const rereviews = reviewedByMe
       .filter((raw) => !listedIds.has(raw.id))
       .map((raw) => toPr(raw, "rereview"))
@@ -705,7 +721,7 @@ export default async function plugin(bb: BbPluginApi) {
       fetchedAt: new Date().toISOString(),
       error: null,
       refreshing: false,
-      pullRequests: [...direct.map((raw) => toPr(raw, "you")), ...rereviews, ...recentTeamOnly],
+      pullRequests: [...directPrs, ...rereviews, ...recentTeamOnly],
       myPullRequests: await myPrsPromise,
     };
   }
