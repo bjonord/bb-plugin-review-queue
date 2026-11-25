@@ -26,6 +26,7 @@ const prSchema = z.object({
   reviewDecision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED", "NONE"]),
   myLastReview: z.string().nullable(),
   newCommitsSinceMyReview: z.boolean(),
+  lastCommitAt: z.string().nullable(),
   requestedVia: z.enum(["you", "team", "rereview"]),
   requestedTeams: z.array(z.string()),
   fromTeammate: z.boolean(),
@@ -62,6 +63,7 @@ const myPrSchema = z.object({
   checks: z.enum(["success", "failure", "pending", "none"]),
   reviewDecision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED", "NONE"]),
   mergeState: z.string(),
+  lastCommitAt: z.string().nullable(),
   approvals: z.number(),
   approvedBy: z.array(z.string()),
   changesRequestedBy: z.array(z.string()),
@@ -115,6 +117,8 @@ const prDetailSchema = z.object({
   headRef: z.string(),
   myReview: z.string().nullable(),
   viewerIsAuthor: z.boolean(),
+  createdAt: z.string(),
+  lastCommitAt: z.string().nullable(),
   files: z.array(prFileSchema),
 });
 export type PrDetail = z.infer<typeof prDetailSchema>;
@@ -160,7 +164,7 @@ query($q: String!, $after: String) {
         id number title url isDraft createdAt updatedAt additions deletions changedFiles
         reviewDecision mergeStateStatus bodyText
         repository { nameWithOwner }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
         reviewRequests(first: 30) {
           nodes { requestedReviewer {
@@ -360,7 +364,7 @@ export default async function plugin(bb: BbPluginApi) {
         "api",
         base,
         "--jq",
-        "{title, body, url: .html_url, author: .user.login, state, headSha: .head.sha, baseRef: .base.ref, headRef: .head.ref}",
+        "{title, body, url: .html_url, author: .user.login, state, headSha: .head.sha, baseRef: .base.ref, headRef: .head.ref, createdAt: .created_at}",
       ]),
       gh([
         "api",
@@ -372,9 +376,21 @@ export default async function plugin(bb: BbPluginApi) {
       gh(["api", "--paginate", `${base}/reviews?per_page=100`, "--jq", ".[] | {user: .user.login, state}"]),
       snapshot.login ? Promise.resolve(snapshot.login) : gh(["api", "user", "--jq", ".login"]),
     ]);
-    const pr = JSON.parse(prOut) as Omit<PrDetail, "repo" | "number" | "files" | "myReview"> & {
+    const pr = JSON.parse(prOut) as Omit<
+      PrDetail,
+      "repo" | "number" | "files" | "myReview" | "viewerIsAuthor" | "lastCommitAt"
+    > & {
       body: string | null;
     };
+    const lastCommitAt =
+      (
+        await gh([
+          "api",
+          `repos/${repo}/commits/${pr.headSha}`,
+          "--jq",
+          ".commit.committer.date",
+        ]).catch(() => "")
+      ).trim() || null;
     const jsonLines = <T>(out: string): T[] =>
       out
         .split("\n")
@@ -399,6 +415,7 @@ export default async function plugin(bb: BbPluginApi) {
       number,
       myReview: mine.at(-1)?.state ?? null,
       viewerIsAuthor: pr.author.toLowerCase() === me,
+      lastCommitAt,
       files,
     };
   }
@@ -452,7 +469,9 @@ export default async function plugin(bb: BbPluginApi) {
     mergeStateStatus: string;
     bodyText: string;
     repository: { nameWithOwner: string };
-    commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+    commits: {
+      nodes: { commit: { committedDate: string; statusCheckRollup: { state: string } | null } }[];
+    };
     latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[] };
     reviewRequests: {
       nodes: { requestedReviewer: { login?: string; slug?: string } | null }[];
@@ -512,6 +531,7 @@ export default async function plugin(bb: BbPluginApi) {
           ? decision
           : "NONE") as MyPullRequest["reviewDecision"],
         mergeState: raw.mergeStateStatus,
+        lastCommitAt: raw.commits.nodes[0]?.commit.committedDate ?? null,
         approvals: by("APPROVED").length,
         approvedBy: by("APPROVED"),
         changesRequestedBy: by("CHANGES_REQUESTED"),
@@ -692,6 +712,7 @@ export default async function plugin(bb: BbPluginApi) {
           .length,
         myLastReview: myReview?.state ?? null,
         newCommitsSinceMyReview,
+        lastCommitAt: head?.committedDate ?? null,
         additions: raw.additions,
         deletions: raw.deletions,
         checks: checksState(raw),

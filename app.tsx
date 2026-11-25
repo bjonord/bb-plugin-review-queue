@@ -259,7 +259,7 @@ function PrChips({ pr, now }: { pr: PullRequest; now: number }) {
       ) : null}
       {pr.isDraft ? <Chip>Draft</Chip> : null}
       {pr.conflicts ? (
-        <Chip tone="bad" icon="TriangleAlert">
+        <Chip tone="bad" icon="DiffConflict">
           Conflicts
         </Chip>
       ) : null}
@@ -272,7 +272,7 @@ function PrChips({ pr, now }: { pr: PullRequest; now: number }) {
           CI
         </Chip>
       ) : pr.checks === "pending" ? (
-        <Chip tone="warn" icon="CircleDashed">
+        <Chip tone="warn" icon="TimeSchedule">
           CI
         </Chip>
       ) : null}
@@ -286,7 +286,35 @@ function PrChips({ pr, now }: { pr: PullRequest; now: number }) {
         <Chip>No approvals</Chip>
       )}
       {staleDays >= STALE_DAYS ? (
-        <Chip icon="Hourglass">Stale {staleDays}d</Chip>
+        <Chip icon="Clock">Stale {staleDays}d</Chip>
+      ) : null}
+    </div>
+  );
+}
+
+function PrDates({
+  createdAt,
+  lastCommitAt,
+  now,
+}: {
+  createdAt: string;
+  lastCommitAt: string | null;
+  now: number;
+}) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+      <span className="flex items-center gap-1" title={`Opened ${new Date(createdAt).toLocaleString()}`}>
+        <Icon name="Calendar" className="size-3" />
+        Opened {age(createdAt, now)} ago
+      </span>
+      {lastCommitAt ? (
+        <span
+          className="flex items-center gap-1"
+          title={`Latest commit ${new Date(lastCommitAt).toLocaleString()}`}
+        >
+          <Icon name="ClockArrowUp" className="size-3" />
+          Last push {age(lastCommitAt, now)} ago
+        </span>
       ) : null}
     </div>
   );
@@ -351,6 +379,7 @@ function PrRow({ pr, now, showVia }: { pr: PullRequest; now: number; showVia: bo
           </p>
         ) : null}
         <PrChips pr={pr} now={now} />
+        <PrDates createdAt={pr.createdAt} lastCommitAt={pr.lastCommitAt ?? null} now={now} />
         <div className="mt-2.5 flex items-center gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
           {pr.authorAvatarUrl ? (
             <img src={pr.authorAvatarUrl} alt="" className="size-4 shrink-0 rounded-full" />
@@ -402,7 +431,7 @@ function RefreshButton() {
   const busy = snapshot?.refreshing ?? false;
   return (
     <Button variant="ghost" size="sm" onClick={refresh} disabled={busy}>
-      <Icon name="RefreshCw" className={cn("size-4", busy && "animate-spin")} />
+      <Icon name="ArrowReloadHorizontal" className={cn("size-4", busy && "animate-spin")} />
       Refresh
     </Button>
   );
@@ -483,7 +512,7 @@ function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
         </h3>
         <div className="mt-2 flex flex-wrap items-center gap-1">
           {pr.mergeState === "DIRTY" ? (
-            <Chip tone="bad" icon="TriangleAlert">
+            <Chip tone="bad" icon="DiffConflict">
               Conflicts
             </Chip>
           ) : null}
@@ -497,7 +526,7 @@ function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
               CI
             </Chip>
           ) : pr.checks === "pending" ? (
-            <Chip tone="warn" icon="CircleDashed">
+            <Chip tone="warn" icon="TimeSchedule">
               CI
             </Chip>
           ) : null}
@@ -517,6 +546,7 @@ function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
             </Chip>
           ) : null}
         </div>
+        <PrDates createdAt={pr.createdAt} lastCommitAt={pr.lastCommitAt ?? null} now={now} />
         <div className="mt-2.5 flex items-center gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
           <span
             className="min-w-0 truncate"

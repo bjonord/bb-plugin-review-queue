@@ -12,6 +12,14 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
+function timeAgo(iso: string): string {
+  const minutes = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
 const COLLAPSE_ALL_ABOVE = 25;
 
 const REVIEW_LABEL: Record<string, string> = {
@@ -38,7 +46,10 @@ function FileDiff({
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-accent"
       >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} className="size-3.5 shrink-0" />
+        <Icon
+          name="ChevronDown"
+          className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")}
+        />
         <span className="min-w-0 flex-1 truncate font-mono">
           {file.previousPath && file.previousPath !== file.path
             ? `${file.previousPath} → ${file.path}`
@@ -150,7 +161,7 @@ function ReviewBox({
             disabled={pending !== null || needsBody}
             className="text-destructive"
           >
-            <Icon name="FileX" className="size-4" />
+            <Icon name="EditFile" className="size-4" />
             {pending === "REQUEST_CHANGES" ? "Sending…" : "Request changes"}
           </Button>
           </>
@@ -178,7 +189,7 @@ function ReviewBox({
             role="status"
             className="flex flex-wrap items-center gap-2 rounded-md bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400"
           >
-            <Icon name="CircleCheck" className="size-4" />
+            <Icon name="Check" className="size-4" />
             {sent.state === "APPROVED"
               ? "Approved on GitHub."
               : sent.state === "CHANGES_REQUESTED"
@@ -279,6 +290,14 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
                   >
                     {detail.headRef} → {detail.baseRef}
                   </span>
+                  <span title={new Date(detail.createdAt).toLocaleString()}>
+                    Opened {timeAgo(detail.createdAt)} ago
+                  </span>
+                  {detail.lastCommitAt ? (
+                    <span title={`Latest commit ${new Date(detail.lastCommitAt).toLocaleString()}`}>
+                      Last push {timeAgo(detail.lastCommitAt)} ago
+                    </span>
+                  ) : null}
                   <span>
                     {detail.files.length} files{" "}
                     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>{" "}

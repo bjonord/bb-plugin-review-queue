@@ -6,7 +6,7 @@ A [bb](https://getbb.app) plugin that shows the open GitHub pull requests waitin
 2. **From others:** review requested from you by name, any other author.
 3. **Team review requests:** review requested from one of your selected teams (not you by name), any author.
 
-Each card shows the repo, author and wait time, a size label (XS to XL) with +/- lines and file count, the first lines of the description, and chips for CI, approvals, conflicts and staleness (no activity for 5 days or more).
+Each card shows the repo, author and wait time, a size label (XS to XL) with +/- lines and file count, the first lines of the description, chips for CI, approvals, conflicts and staleness (no activity for 5 days or more), and when the PR was opened and last pushed. "Last push" is the date of the newest commit, since GitHub no longer reports push times.
 
 **Re-review tracking:** PRs where you commented or requested changes come back to the first two columns, marked in blue, when the author pushed new commits in the last 14 days. A PR you approved only comes back if GitHub dismissed your approval or your review is requested again. A PR where your review was requested again gets a "Re-review" chip. The sidebar badge counts the PRs that ask for you by name and turns yellow when one has waited more than a day.
 
