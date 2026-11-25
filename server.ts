@@ -174,9 +174,14 @@ query($q: String!, $after: String) {
   }
 }`;
 
+// 50 PRs with timeline fields took GitHub about 7 seconds and sometimes hit
+// its 10 second limit (HTTP 502/504), so search in smaller pages.
+const SEARCH_PAGE = 25;
+const SEARCH_MAX_PAGES = 2;
 const SEARCH_QUERY = `
-query($q: String!, $me: String!) {
-  search(query: $q, type: ISSUE, first: 50) {
+query($q: String!, $me: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: ${SEARCH_PAGE}, after: $after) {
+    pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
         id number title url isDraft createdAt updatedAt additions deletions changedFiles
@@ -294,7 +299,21 @@ export default async function plugin(bb: BbPluginApi) {
   const refreshMs = Math.max(1, Number(config.refreshMinutes) || 5) * 60_000;
   const ghPath = resolveGh();
 
-  function gh(args: string[]): Promise<string> {
+  const RETRY_DELAYS_MS = [2_000, 5_000];
+
+  async function gh(args: string[]): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await ghOnce(args);
+      } catch (error) {
+        const timedOut = /HTTP 50[234]/.test(String(error));
+        if (!timedOut || attempt >= RETRY_DELAYS_MS.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+      }
+    }
+  }
+
+  function ghOnce(args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(
         ghPath,
@@ -313,18 +332,25 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function searchPrs(query: string, me: string): Promise<RawPr[]> {
-    const out = await gh([
-      "api",
-      "graphql",
-      "-f",
-      `query=${SEARCH_QUERY}`,
-      "-f",
-      `q=${query}`,
-      "-f",
-      `me=${me}`,
-    ]);
-    const parsed = JSON.parse(out) as { data: { search: { nodes: Partial<RawPr>[] } } };
-    return parsed.data.search.nodes.filter((node): node is RawPr => typeof node.id === "string");
+    const results: RawPr[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < SEARCH_MAX_PAGES; page++) {
+      const args = ["api", "graphql", "-f", `query=${SEARCH_QUERY}`, "-f", `q=${query}`, "-f", `me=${me}`];
+      if (after) args.push("-f", `after=${after}`);
+      const parsed = JSON.parse(await gh(args)) as {
+        data: {
+          search: {
+            pageInfo: { hasNextPage: boolean; endCursor: string | null };
+            nodes: Partial<RawPr>[];
+          };
+        };
+      };
+      const { pageInfo, nodes } = parsed.data.search;
+      results.push(...nodes.filter((node): node is RawPr => typeof node.id === "string"));
+      if (!pageInfo.hasNextPage || !pageInfo.endCursor) break;
+      after = pageInfo.endCursor;
+    }
+    return results;
   }
 
   async function prDetail(repo: string, number: number): Promise<PrDetail> {
@@ -590,6 +616,12 @@ export default async function plugin(bb: BbPluginApi) {
     const teammates = new Set(memberLists.flat());
     teammates.delete(me);
 
+    // A PR is updated when review is requested, so this only skips requests
+    // the age filter would hide anyway.
+    const updatedSince =
+      teamMaxAgeDays === null
+        ? ""
+        : ` updated:>=${new Date(Date.now() - teamMaxAgeDays * DAY_MS).toISOString().slice(0, 10)}`;
     // Search per selected team: review-requested:@me also matches every team
     // you belong to, including org-wide teams, and makes GitHub answer 502.
     const myPrsPromise = fetchMyPrs().catch((error: unknown) => {
@@ -601,7 +633,7 @@ export default async function plugin(bb: BbPluginApi) {
       config.includeTeamRequests
         ? Promise.all(
             teams.map((team) =>
-              searchPrs(`${base} team-review-requested:${team} sort:updated-desc`, login),
+              searchPrs(`${base} team-review-requested:${team}${updatedSince} sort:updated-desc`, login),
             ),
           )
         : Promise.resolve([]),
@@ -739,7 +771,11 @@ export default async function plugin(bb: BbPluginApi) {
         return {
           ...snapshot,
           refreshing: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: /HTTP 50[234]/.test(String(error))
+            ? `GitHub timed out (${String(error).match(/HTTP 50[234]/)?.[0]}). Showing the last good list; it tries again within a minute.`
+            : error instanceof Error
+              ? error.message
+              : String(error),
         };
       })
       .then(async (next) => {
