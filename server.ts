@@ -876,6 +876,7 @@ export default async function plugin(bb: BbPluginApi) {
     ].join("\n\n");
     const result = (await bb.sdk.threads.send({
       threadId: thread.id,
+      mode: "queue-if-active",
       input: [{ type: "text", text }],
     } as Parameters<typeof bb.sdk.threads.send>[0])) as { delivery?: string };
     bb.log.info(`sent ${ref} to review thread ${thread.id} (${result.delivery ?? "?"})`);
