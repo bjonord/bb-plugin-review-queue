@@ -10,6 +10,7 @@ import {
 import { PrReviewPage, parsePrSubPath } from "./pr-review";
 import type { MyPullRequest, PullRequest, Snapshot, rpcContract } from "./server";
 import { MY_PR_STATES, myPrState } from "./my-prs";
+import { SendToReviewThread } from "./review-thread";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -360,6 +361,7 @@ function PrRow({ pr, now, showVia }: { pr: PullRequest; now: number; showVia: bo
           >
             {age(since, now)}
           </span>
+          <SendToReviewThread repo={pr.repo} number={pr.number} title={pr.title} />
           <UrlLink
             href={pr.url}
             title="Open on GitHub"
@@ -497,6 +499,7 @@ function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
           <span className="ml-auto shrink-0 tabular-nums" title={`Updated ${new Date(pr.updatedAt).toLocaleString()}`}>
             {age(pr.updatedAt, now)}
           </span>
+          <SendToReviewThread repo={pr.repo} number={pr.number} title={pr.title} />
           <UrlLink
             href={pr.url}
             title="Open on GitHub"

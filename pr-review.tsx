@@ -8,6 +8,7 @@ import {
   useRpc,
 } from "@get-bb/plugin-sdk/app";
 import type { PrDetail, PrFile, ReviewEvent, rpcContract } from "./server";
+import { SendToReviewThread } from "./review-thread";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -259,6 +260,16 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
               </span>{" "}
               · {detail.title}
             </span>
+          ) : null}
+          {detail ? (
+            <div className="ml-auto">
+              <SendToReviewThread
+                repo={detail.repo}
+                number={detail.number}
+                title={detail.title}
+                variant="button"
+              />
+            </div>
           ) : null}
         </div>
       </div>

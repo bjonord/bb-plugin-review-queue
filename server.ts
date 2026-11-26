@@ -135,6 +135,14 @@ export const rpcContract = defineRpcContract({
   },
   queue_get: { input: z.null(), output: snapshotSchema },
   queue_refresh: { input: z.null(), output: snapshotSchema },
+  review_thread_get: {
+    input: z.null(),
+    output: z.object({ id: z.string(), title: z.string() }).nullable(),
+  },
+  review_thread_send: {
+    input: prRefSchema.extend({ title: z.string().max(500) }),
+    output: z.object({ threadId: z.string(), queued: z.boolean() }),
+  },
   team_age_set: {
     input: z.object({ days: z.number().int().min(1).max(3650).nullable() }),
     output: snapshotSchema,
@@ -294,6 +302,13 @@ export default async function plugin(bb: BbPluginApi) {
       type: "number",
       label: "Refresh interval (minutes)",
       default: 5,
+    },
+    reviewThreadId: {
+      type: "string",
+      label: "Review thread",
+      description:
+        "bb thread id (thr_...) that runs a review when you press Send to review thread. Leave empty to hide the button.",
+      default: "",
     },
   });
   const config = await settings.get();
@@ -826,6 +841,47 @@ export default async function plugin(bb: BbPluginApi) {
     return refresh();
   }
 
+  const reviewThreadId = String(config.reviewThreadId ?? "").trim();
+
+  async function reviewThread(): Promise<{ id: string; title: string } | null> {
+    if (!/^thr_[a-z0-9]+$/i.test(reviewThreadId)) return null;
+    try {
+      const thread = (await bb.sdk.threads.get({ threadId: reviewThreadId })) as {
+        id: string;
+        title?: string | null;
+        archivedAt?: string | null;
+        deletedAt?: string | null;
+      };
+      if (thread.archivedAt || thread.deletedAt) return null;
+      return { id: thread.id, title: thread.title ?? "Review thread" };
+    } catch {
+      return null;
+    }
+  }
+
+  async function sendToReviewThread(input: {
+    repo: string;
+    number: number;
+    title: string;
+  }): Promise<{ threadId: string; queued: boolean }> {
+    const thread = await reviewThread();
+    if (!thread) throw new Error("The review thread is not set, or it was archived or deleted.");
+    const url = `https://github.com/${input.repo}/pull/${input.number}`;
+    const ref = `${input.repo}#${input.number}`;
+    const text = [
+      `Run a 4 way review of ${url} (${input.title}).`,
+      "Read the existing reviews on the PR first, then review it from four angles in parallel: readability, quality, security and functionality. Merge them into one verified report here.",
+      "Do not post anything to GitHub.",
+      `When the report is done, ping me with: bb push-notifications send --title "Review ready: ${ref}" --body "<one-line verdict>" --thread ${thread.id}`,
+    ].join("\n\n");
+    const result = (await bb.sdk.threads.send({
+      threadId: thread.id,
+      input: [{ type: "text", text }],
+    } as Parameters<typeof bb.sdk.threads.send>[0])) as { delivery?: string };
+    bb.log.info(`sent ${ref} to review thread ${thread.id} (${result.delivery ?? "?"})`);
+    return { threadId: thread.id, queued: result.delivery !== "sent" };
+  }
+
   bb.rpc.register(rpcContract, {
     queue_get: async () => {
       if (Date.now() - lastRefreshAttempt > STALE_ON_OPEN_MS) void refresh();
@@ -834,6 +890,8 @@ export default async function plugin(bb: BbPluginApi) {
     queue_refresh: () => refresh(),
     teams_set: ({ teams: next }) => setTeams(next),
     team_age_set: ({ days }) => setTeamAge(days),
+    review_thread_get: () => reviewThread(),
+    review_thread_send: (input) => sendToReviewThread(input),
     pr_detail: ({ repo, number }) => prDetail(repo, number),
     pr_review: (input) => submitReview(input),
   });
