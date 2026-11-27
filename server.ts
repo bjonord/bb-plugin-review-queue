@@ -303,6 +303,13 @@ export default async function plugin(bb: BbPluginApi) {
       label: "Refresh interval (minutes)",
       default: 5,
     },
+    extraTeammates: {
+      type: "string",
+      label: "Extra teammates",
+      description:
+        "GitHub logins that count as your team besides your team's members, comma separated. Bots work too, for example agent-pippi.",
+      default: "",
+    },
     reviewThreadId: {
       type: "string",
       label: "Review thread",
@@ -312,6 +319,12 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
   const config = await settings.get();
+  // GitHub lists a bot author as "agent-pippi" while its account is
+  // "agent-pippi[bot]" and search calls it "app/agent-pippi".
+  const extraTeammates = String(config.extraTeammates ?? "")
+    .split(/[\s,]+/)
+    .map((login) => login.trim().toLowerCase().replace(/^app\//, "").replace(/\[bot\]$/, ""))
+    .filter((login) => /^[a-z0-9-]+$/.test(login));
   let teams: string[] = (await bb.storage.kv.get<string[]>("teams")) ?? [];
   const storedAge = await bb.storage.kv.get<number | null>("teamMaxAgeDays");
   let teamMaxAgeDays: number | null = storedAge === undefined ? 30 : storedAge;
@@ -649,6 +662,7 @@ export default async function plugin(bb: BbPluginApi) {
       ),
     );
     const teammates = new Set(memberLists.flat());
+    for (const login of extraTeammates) teammates.add(login);
     teammates.delete(me);
 
     // A PR is updated when review is requested, so this only skips requests
