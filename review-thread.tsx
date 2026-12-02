@@ -7,15 +7,19 @@ import { cn } from "@/lib/utils";
 
 type ReviewThread = { id: string; title: string } | null;
 
-let cached: Promise<ReviewThread> | null = null;
+// Re-read after a minute so a renamed or archived thread shows up without
+// reloading bb.
+const CACHE_MS = 60_000;
+let cached: { at: number; value: Promise<ReviewThread> } | null = null;
 
 export function useReviewThread(): ReviewThread {
   const rpc = useRpc<typeof rpcContract>();
   const [thread, setThread] = useState<ReviewThread>(null);
   useEffect(() => {
-    cached ??= rpc.call("review_thread_get").catch(() => null);
+    if (!cached || Date.now() - cached.at > CACHE_MS)
+      cached = { at: Date.now(), value: rpc.call("review_thread_get").catch(() => null) };
     let alive = true;
-    void cached.then((value) => {
+    void cached.value.then((value) => {
       if (alive) setThread(value);
     });
     return () => {
