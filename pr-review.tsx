@@ -213,6 +213,54 @@ function ReviewBox({
   );
 }
 
+const STAMP_LOOK: Record<string, { ring: string; text: string; label: string }> = {
+  APPROVED: {
+    ring: "border-emerald-500 bg-emerald-500/15",
+    text: "text-emerald-600 dark:text-emerald-400",
+    label: "approved",
+  },
+  CHANGES_REQUESTED: {
+    ring: "border-destructive bg-destructive/15",
+    text: "text-destructive",
+    label: "requested changes",
+  },
+  COMMENTED: { ring: "border-muted-foreground/60 bg-muted", text: "text-muted-foreground", label: "commented" },
+  DISMISSED: {
+    ring: "border-muted-foreground/60 bg-muted",
+    text: "text-muted-foreground",
+    label: "review was dismissed",
+  },
+};
+
+function DetailStamp({
+  stamp,
+  state,
+}: {
+  stamp: PrDetail["stamp"];
+  state: string | null;
+}) {
+  if (!stamp) return null;
+  const look = state ? STAMP_LOOK[state] : undefined;
+  const label = `${stamp.login} ${look?.label ?? "has not reviewed"}`;
+  return (
+    <div className="flex shrink-0 items-center gap-2" title={label}>
+      <span className={cn("text-xs font-medium", look ? look.text : "text-muted-foreground")}>
+        {label}
+      </span>
+      <span
+        role="img"
+        aria-label={label}
+        className={cn(
+          "flex size-10 -rotate-12 items-center justify-center rounded-full border-2 text-xl leading-none shadow-sm",
+          look ? look.ring : "border-dashed border-muted-foreground/40 opacity-50 grayscale",
+        )}
+      >
+        {stamp.icon}
+      </span>
+    </div>
+  );
+}
+
 export function PrReviewPage({ repo, number }: { repo: string; number: number }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
@@ -289,7 +337,10 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
           ) : (
             <>
               <header className="space-y-1">
-                <h1 className="text-lg font-semibold leading-snug">{detail.title}</h1>
+                <div className="flex items-start gap-4">
+                  <h1 className="min-w-0 flex-1 text-lg font-semibold leading-snug">{detail.title}</h1>
+                  <DetailStamp stamp={detail.stamp} state={detail.stampReview} />
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
                   <span className="font-mono">
                     {detail.repo}#{detail.number}

@@ -122,6 +122,8 @@ const prDetailSchema = z.object({
   viewerIsAuthor: z.boolean(),
   createdAt: z.string(),
   lastCommitAt: z.string().nullable(),
+  stamp: z.object({ login: z.string(), icon: z.string() }).nullable(),
+  stampReview: z.string().nullable(),
   files: z.array(prFileSchema),
 });
 export type PrDetail = z.infer<typeof prDetailSchema>;
@@ -475,9 +477,18 @@ export default async function plugin(bb: BbPluginApi) {
       patch: file.patch ?? null,
     }));
     const me = loginOut.trim().toLowerCase();
-    const mine = jsonLines<{ user: string | null; state: string }>(reviewsOut).filter(
+    const allReviews = jsonLines<{ user: string | null; state: string }>(reviewsOut);
+    const mine = allReviews.filter(
       (review) => review.user?.toLowerCase() === me && review.state !== "COMMENTED",
     );
+    // REST returns reviews oldest first and names a bot "agent-pippi[bot]".
+    const stampReviews = stamp
+      ? allReviews.filter((review) => normalizeLogin(review.user ?? "") === stamp.login)
+      : [];
+    const stampReview =
+      stampReviews.filter((review) => review.state !== "COMMENTED").at(-1)?.state ??
+      stampReviews.at(-1)?.state ??
+      null;
     return {
       ...pr,
       body: pr.body ?? "",
@@ -486,6 +497,8 @@ export default async function plugin(bb: BbPluginApi) {
       myReview: mine.at(-1)?.state ?? null,
       viewerIsAuthor: pr.author.toLowerCase() === me,
       lastCommitAt,
+      stamp,
+      stampReview,
       files,
     };
   }
