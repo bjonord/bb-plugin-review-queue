@@ -57,6 +57,8 @@ bb review-queue team-age all
 | `includeDrafts` | `false` | Include draft PRs. |
 | `refreshMinutes` | `5` | Longest time between two full refreshes. A new PR notification on GitHub triggers one sooner (checked once a minute), and so does opening the page when the data is over a minute old. |
 | `extraTeammates` | empty | GitHub logins that count as your team besides your team's members, comma separated. Bots work too: `agent-pippi`, `agent-pippi[bot]` and `app/agent-pippi` all match the same account. |
+| `stampReviewer` | empty | GitHub login (a review bot, say) whose review shows as a round stamp on each card: green ring for approved, red for changes requested, grey for commented, faded and dashed for not reviewed yet. |
+| `stampIcon` | 🤖 | Emoji drawn in the stamp. |
 | `reviewThreadId` | empty | A bb thread id (`thr_...`). When set and the thread exists, each PR gets an **Agent review** button that asks that thread to run a 4 way review and send you a notification when it is done. |
 
 ```

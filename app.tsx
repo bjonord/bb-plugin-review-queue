@@ -321,7 +321,45 @@ function PrDates({
   );
 }
 
-function PrRow({ pr, now, showVia }: { pr: PullRequest; now: number; showVia: boolean }) {
+type Stamp = { login: string; icon: string } | null;
+
+const STAMP_LOOK: Record<string, { ring: string; label: string }> = {
+  APPROVED: { ring: "border-emerald-500 bg-emerald-500/15", label: "approved" },
+  CHANGES_REQUESTED: { ring: "border-destructive bg-destructive/15", label: "requested changes" },
+  COMMENTED: { ring: "border-muted-foreground/60 bg-muted", label: "commented" },
+  DISMISSED: { ring: "border-muted-foreground/60 bg-muted", label: "review was dismissed" },
+};
+
+function ReviewStamp({ stamp, state }: { stamp: Stamp; state: string | null | undefined }) {
+  if (!stamp) return null;
+  const look = state ? STAMP_LOOK[state] : undefined;
+  const label = `${stamp.login} ${look?.label ?? "has not reviewed"}`;
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={cn(
+        "pointer-events-auto absolute -right-2 -top-2 flex size-7 -rotate-12 items-center justify-center rounded-full border-2 text-base leading-none shadow-sm",
+        look ? look.ring : "border-dashed border-muted-foreground/40 bg-card opacity-50 grayscale",
+      )}
+    >
+      {stamp.icon}
+    </span>
+  );
+}
+
+function PrRow({
+  pr,
+  now,
+  showVia,
+  stamp,
+}: {
+  pr: PullRequest;
+  now: number;
+  showVia: boolean;
+  stamp: Stamp;
+}) {
   const since = waitingSince(pr);
   const stale = now - new Date(since).getTime() > DAY_MS;
   const navigate = useBbNavigate();
@@ -348,7 +386,8 @@ function PrRow({ pr, now, showVia }: { pr: PullRequest; now: number; showVia: bo
           pr.requestedVia === "rereview" && "border-l-2 border-l-sky-500",
         )}
       >
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <ReviewStamp stamp={stamp} state={pr.stampReview} />
+        <div className={cn("flex items-center gap-2 text-[11px] text-muted-foreground", stamp && "pr-4")}>
           <span className="min-w-0 truncate font-mono" title={pr.repo}>
             {repoName} <span className="text-foreground/70">#{pr.number}</span>
           </span>
@@ -472,7 +511,7 @@ function ViewTabs({ active, snapshot }: { active: "review" | "mine"; snapshot: S
   );
 }
 
-function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
+function MyPrCard({ pr, now, stamp }: { pr: MyPullRequest; now: number; stamp: Stamp }) {
   const navigate = useBbNavigate();
   const open = () => navigate.toPluginPanel("queue", { subPath: `pr/${pr.repo}/${pr.number}` });
   const repoName = pr.repo.split("/")[1];
@@ -490,9 +529,10 @@ function MyPrCard({ pr, now }: { pr: MyPullRequest; now: number }) {
           }
         }}
         aria-label={`Open ${pr.repo}#${pr.number}: ${pr.title}`}
-        className="group cursor-pointer rounded-lg border border-border bg-card p-3 transition-colors hover:border-foreground/25 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group relative cursor-pointer rounded-lg border border-border bg-card p-3 transition-colors hover:border-foreground/25 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <ReviewStamp stamp={stamp} state={pr.stampReview} />
+        <div className={cn("flex items-center gap-2 text-[11px] text-muted-foreground", stamp && "pr-4")}>
           <span className="min-w-0 truncate font-mono" title={pr.repo}>
             {repoName} <span className="text-foreground/70">#{pr.number}</span>
           </span>
@@ -651,7 +691,7 @@ function MyPrsList() {
                   ) : (
                     <ul className="space-y-2">
                       {prs.map((pr) => (
-                        <MyPrCard key={pr.id} pr={pr} now={now} />
+                        <MyPrCard key={pr.id} pr={pr} now={now} stamp={snapshot.stamp ?? null} />
                       ))}
                     </ul>
                   )}
@@ -725,7 +765,13 @@ function QueueList() {
                 ) : (
                   <ul className="space-y-2">
                     {section.prs.map((pr) => (
-                      <PrRow key={pr.id} pr={pr} now={now} showVia={snapshot.teams.length > 1} />
+                      <PrRow
+                        key={pr.id}
+                        pr={pr}
+                        now={now}
+                        showVia={snapshot.teams.length > 1}
+                        stamp={snapshot.stamp ?? null}
+                      />
                     ))}
                   </ul>
                 )}

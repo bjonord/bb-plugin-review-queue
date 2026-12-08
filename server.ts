@@ -30,6 +30,7 @@ const prSchema = z.object({
   requestedVia: z.enum(["you", "team", "rereview"]),
   requestedTeams: z.array(z.string()),
   fromTeammate: z.boolean(),
+  stampReview: z.string().nullable(),
 });
 export type PullRequest = z.infer<typeof prSchema>;
 
@@ -68,6 +69,7 @@ const myPrSchema = z.object({
   approvedBy: z.array(z.string()),
   changesRequestedBy: z.array(z.string()),
   pendingReviewers: z.array(z.string()),
+  stampReview: z.string().nullable(),
 });
 export type MyPullRequest = z.infer<typeof myPrSchema>;
 
@@ -83,6 +85,7 @@ const snapshotSchema = z.object({
   refreshing: z.boolean(),
   pullRequests: z.array(prSchema),
   myPullRequests: z.array(myPrSchema),
+  stamp: z.object({ login: z.string(), icon: z.string() }).nullable(),
 });
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
@@ -174,6 +177,7 @@ query($q: String!, $after: String) {
         repository { nameWithOwner }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
+        latestReviews(first: 30) { nodes { state author { login } } }
         reviewRequests(first: 30) {
           nodes { requestedReviewer {
             __typename
@@ -201,7 +205,8 @@ query($q: String!, $me: String!, $after: String) {
         repository { nameWithOwner }
         author { login avatarUrl }
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
-        latestOpinionatedReviews(first: 30) { nodes { state } }
+        latestOpinionatedReviews(first: 30) { nodes { state author { login } } }
+        latestReviews(first: 30) { nodes { state author { login } } }
         myReviews: reviews(author: $me, last: 1) { nodes { state submittedAt commit { oid } } }
         reviewRequests(first: 30) {
           nodes { requestedReviewer {
@@ -251,7 +256,8 @@ type RawPr = {
       commit: { oid: string; committedDate: string; statusCheckRollup: { state: string } | null };
     }[];
   };
-  latestOpinionatedReviews: { nodes: { state: string }[] };
+  latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[] };
+  latestReviews: { nodes: { state: string; author: { login: string } | null }[] };
   myReviews: {
     nodes: { state: string; submittedAt: string | null; commit: { oid: string } | null }[];
   };
@@ -310,6 +316,19 @@ export default async function plugin(bb: BbPluginApi) {
         "GitHub logins that count as your team besides your team's members, comma separated. Bots work too, for example agent-pippi.",
       default: "",
     },
+    stampReviewer: {
+      type: "string",
+      label: "Stamp reviewer",
+      description:
+        "GitHub login whose review shows as a stamp on every PR card, for example a review bot. Leave empty for no stamp.",
+      default: "",
+    },
+    stampIcon: {
+      type: "string",
+      label: "Stamp icon",
+      description: "Emoji drawn in the stamp.",
+      default: "🤖",
+    },
     reviewThreadId: {
       type: "string",
       label: "Review thread",
@@ -321,10 +340,33 @@ export default async function plugin(bb: BbPluginApi) {
   const config = await settings.get();
   // GitHub lists a bot author as "agent-pippi" while its account is
   // "agent-pippi[bot]" and search calls it "app/agent-pippi".
+  function normalizeLogin(login: string): string {
+    const clean = login.trim().toLowerCase().replace(/^app\//, "").replace(/\[bot\]$/, "");
+    return /^[a-z0-9-]+$/.test(clean) ? clean : "";
+  }
   const extraTeammates = String(config.extraTeammates ?? "")
     .split(/[\s,]+/)
-    .map((login) => login.trim().toLowerCase().replace(/^app\//, "").replace(/\[bot\]$/, ""))
-    .filter((login) => /^[a-z0-9-]+$/.test(login));
+    .map(normalizeLogin)
+    .filter(Boolean);
+  const stampReviewer = normalizeLogin(String(config.stampReviewer ?? ""));
+  const stamp = stampReviewer
+    ? { login: stampReviewer, icon: String(config.stampIcon ?? "").trim() || "🤖" }
+    : null;
+
+  // An approval or change request outranks a later plain comment, which
+  // latestReviews would otherwise report as the reviewer's state.
+  function stampState(raw: {
+    latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[] };
+    latestReviews: { nodes: { state: string; author: { login: string } | null }[] };
+  }): string | null {
+    if (!stampReviewer) return null;
+    const byReviewer = (nodes: { state: string; author: { login: string } | null }[]) =>
+      nodes.find((review) => review.author?.login.toLowerCase() === stampReviewer)?.state;
+    return (
+      byReviewer(raw.latestOpinionatedReviews.nodes) ?? byReviewer(raw.latestReviews.nodes) ?? null
+    );
+  }
+
   let teams: string[] = (await bb.storage.kv.get<string[]>("teams")) ?? [];
   const storedAge = await bb.storage.kv.get<number | null>("teamMaxAgeDays");
   let teamMaxAgeDays: number | null = storedAge === undefined ? 30 : storedAge;
@@ -501,6 +543,7 @@ export default async function plugin(bb: BbPluginApi) {
       nodes: { commit: { committedDate: string; statusCheckRollup: { state: string } | null } }[];
     };
     latestOpinionatedReviews: { nodes: { state: string; author: { login: string } | null }[] };
+    latestReviews: { nodes: { state: string; author: { login: string } | null }[] };
     reviewRequests: {
       nodes: { requestedReviewer: { login?: string; slug?: string } | null }[];
     };
@@ -561,6 +604,7 @@ export default async function plugin(bb: BbPluginApi) {
         mergeState: raw.mergeStateStatus,
         lastCommitAt: raw.commits.nodes[0]?.commit.committedDate ?? null,
         approvals: by("APPROVED").length,
+        stampReview: stampState(raw),
         approvedBy: by("APPROVED"),
         changesRequestedBy: by("CHANGES_REQUESTED"),
         pendingReviewers: raw.reviewRequests.nodes
@@ -634,6 +678,7 @@ export default async function plugin(bb: BbPluginApi) {
     ...(await loadCachedSnapshot()),
     teams,
     teamMaxAgeDays,
+    stamp,
     refreshing: false,
   };
 
@@ -751,6 +796,7 @@ export default async function plugin(bb: BbPluginApi) {
         requestedVia,
         requestedTeams,
         fromTeammate: teammates.has(author.toLowerCase()),
+        stampReview: stampState(raw),
       };
     }
 
@@ -805,6 +851,7 @@ export default async function plugin(bb: BbPluginApi) {
       refreshing: false,
       pullRequests: [...directPrs, ...rereviews, ...recentTeamOnly],
       myPullRequests: await myPrsPromise,
+      stamp,
     };
   }
 
