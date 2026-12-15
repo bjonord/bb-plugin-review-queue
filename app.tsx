@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import {
   UrlLink,
   definePluginApp,
+  experimental_useAppPanel as useAppPanel,
+  experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
   useRealtime,
   useRpc,
@@ -804,7 +806,50 @@ function useQueueBadge() {
   };
 }
 
+// Review threads (from the dashboard or the sidebar's review automation) are titled
+// "Review: owner/repo#123 ...". That title is the only link from a thread to its PR.
+const REVIEW_TITLE = /^Review:\s+([\w.-]+\/[\w.-]+)#(\d+)\b/;
+
+function useReviewPr(threadId: string): { repo: string; number: number } | null {
+  const { threads } = useSidebarThreads();
+  const title = threads.find((thread) => thread.id === threadId)?.displayTitle ?? "";
+  const match = REVIEW_TITLE.exec(title);
+  return match ? { repo: match[1], number: Number(match[2]) } : null;
+}
+
+const PR_TAB = { id: "pull-request", context: { kind: "thread" }, availability: "fixed" } as const;
+
+function PullRequestTab({ threadId }: { threadId: string }) {
+  const pr = useReviewPr(threadId);
+  if (pr === null) return null;
+  return <PrReviewPage repo={pr.repo} number={pr.number} />;
+}
+
+// Opens the PR tab the first time a review thread is shown in this window, so
+// opening a review request puts the PR next to the agent's review.
+const openedPrTabs = new Set<string>();
+function OpenPrTabOnce({ threadId }: { threadId: string }) {
+  const pr = useReviewPr(threadId);
+  const panel = useAppPanel();
+  useEffect(() => {
+    if (pr === null || openedPrTabs.has(threadId)) return;
+    if (panel.openTab({ tab: PR_TAB })) openedPrTabs.add(threadId);
+  }, [pr, threadId, panel]);
+  return null;
+}
+
 export default definePluginApp((app) => {
+  app.slots.experimental_tab({
+    ...PR_TAB,
+    title: "Pull request",
+    icon: "GitPullRequest",
+    tooltip: "The PR this thread reviews",
+    layout: "flush",
+    useVisible: ({ threadId }) => useReviewPr(threadId) !== null,
+    component: PullRequestTab,
+  });
+  app.slots.experimental_threadHeaderRow({ id: "open-pr-tab", component: OpenPrTabOnce });
+
   app.slots.navPanel({
     id: "queue",
     title: "Review queue",
