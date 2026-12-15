@@ -216,11 +216,13 @@ function Chip({
   tone = "neutral",
   icon,
   title,
+  solid = false,
   children,
 }: {
   tone?: ChipTone;
   icon?: string;
   title?: string;
+  solid?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -228,9 +230,11 @@ function Chip({
       title={title}
       className={cn(
         "inline-flex items-center gap-1 rounded px-1.5 py-px text-[11px] leading-4",
+        solid && "font-semibold",
         tone === "neutral" && "bg-muted text-muted-foreground",
-        tone === "good" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-        tone === "bad" && "bg-destructive/10 text-destructive",
+        tone === "good" &&
+          (solid ? "bg-emerald-600 text-white" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"),
+        tone === "bad" && (solid ? "bg-destructive text-white" : "bg-destructive/10 text-destructive"),
         tone === "warn" && "bg-amber-500/10 text-amber-700 dark:text-amber-400",
         tone === "info" && "bg-sky-500/10 text-sky-700 dark:text-sky-400",
       )}
@@ -278,9 +282,11 @@ function PrChips({ pr, now }: { pr: PullRequest; now: number }) {
         </Chip>
       ) : null}
       {pr.reviewDecision === "CHANGES_REQUESTED" ? (
-        <Chip tone="bad">Changes requested</Chip>
+        <Chip tone="bad" icon="X" solid>
+          Changes requested
+        </Chip>
       ) : (pr.approvals ?? 0) > 0 ? (
-        <Chip tone="good" icon="Check">
+        <Chip tone="good" icon="Check" solid>
           {pr.approvals} approved
         </Chip>
       ) : (
@@ -574,12 +580,12 @@ function MyPrCard({ pr, now, stamp }: { pr: MyPullRequest; now: number; stamp: S
             </Chip>
           ) : null}
           {pr.changesRequestedBy.length > 0 ? (
-            <Chip tone="bad" title={`Changes requested by ${pr.changesRequestedBy.join(", ")}`}>
+            <Chip tone="bad" icon="X" solid title={`Changes requested by ${pr.changesRequestedBy.join(", ")}`}>
               Changes requested
             </Chip>
           ) : null}
           {pr.approvals > 0 ? (
-            <Chip tone="good" icon="Check" title={`Approved by ${pr.approvedBy.join(", ")}`}>
+            <Chip tone="good" icon="Check" solid title={`Approved by ${pr.approvedBy.join(", ")}`}>
               {pr.approvals} approved
             </Chip>
           ) : null}

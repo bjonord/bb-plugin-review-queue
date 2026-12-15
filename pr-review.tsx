@@ -23,10 +23,14 @@ function timeAgo(iso: string): string {
 
 const COLLAPSE_ALL_ABOVE = 25;
 
-const REVIEW_LABEL: Record<string, string> = {
-  APPROVED: "You approved",
-  CHANGES_REQUESTED: "You requested changes",
-  DISMISSED: "Your review was dismissed",
+const MY_REVIEW_BADGE: Record<string, { label: string; icon: string; className: string }> = {
+  APPROVED: { label: "You approved", icon: "Check", className: "bg-emerald-600 text-white" },
+  CHANGES_REQUESTED: { label: "You requested changes", icon: "X", className: "bg-destructive text-white" },
+  DISMISSED: {
+    label: "Your review was dismissed",
+    icon: "RotateCcw",
+    className: "border border-border bg-muted text-foreground",
+  },
 };
 
 function FileDiff({
@@ -262,10 +266,14 @@ function DetailStamp({
 }
 
 const REVIEWER_LOOK: Record<string, { label: string; className: string; icon: string }> = {
-  APPROVED: { label: "Approved", className: "text-emerald-600 dark:text-emerald-400", icon: "Check" },
-  CHANGES_REQUESTED: { label: "Changes requested", className: "text-destructive", icon: "X" },
-  COMMENTED: { label: "Commented", className: "text-muted-foreground", icon: "MessageSquare" },
-  DISMISSED: { label: "Dismissed", className: "text-muted-foreground", icon: "RotateCcw" },
+  APPROVED: { label: "Approved", className: "bg-emerald-600 text-white", icon: "Check" },
+  CHANGES_REQUESTED: { label: "Changes requested", className: "bg-destructive text-white", icon: "X" },
+  COMMENTED: { label: "Commented", className: "bg-muted text-muted-foreground", icon: "MessageSquare" },
+  DISMISSED: {
+    label: "Dismissed",
+    className: "border border-dashed border-border text-muted-foreground",
+    icon: "RotateCcw",
+  },
 };
 
 function ReviewersPanel({ detail }: { detail: PrDetail }) {
@@ -281,9 +289,16 @@ function ReviewersPanel({ detail }: { detail: PrDetail }) {
             const look = REVIEWER_LOOK[reviewer.state] ?? REVIEWER_LOOK.COMMENTED;
             return (
               <li key={reviewer.login} className="flex items-center gap-2">
-                <Icon name={look.icon} className={cn("size-3.5 shrink-0", look.className)} />
+                <span
+                  className={cn(
+                    "inline-flex w-[9.5rem] shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold",
+                    look.className,
+                  )}
+                >
+                  <Icon name={look.icon} className="size-3.5 shrink-0" />
+                  {look.label}
+                </span>
                 <span className="min-w-0 truncate font-medium">{reviewer.login}</span>
-                <span className={cn("text-xs", look.className)}>{look.label}</span>
                 {reviewer.submittedAt ? (
                   <span
                     className="ml-auto shrink-0 text-xs text-muted-foreground"
@@ -297,12 +312,14 @@ function ReviewersPanel({ detail }: { detail: PrDetail }) {
           })}
           {pendingReviewers.map((pending) => (
             <li key={`${pending.isTeam}:${pending.name}`} className="flex items-center gap-2">
-              <Icon name="Clock" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="inline-flex w-[9.5rem] shrink-0 items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                <Icon name="Clock" className="size-3.5 shrink-0" />
+                Awaiting review
+              </span>
               <span className="min-w-0 truncate font-medium">
                 {pending.name}
                 {pending.isTeam ? <span className="font-normal text-muted-foreground"> (team)</span> : null}
               </span>
-              <span className="text-xs text-amber-600 dark:text-amber-400">Awaiting review</span>
             </li>
           ))}
         </ul>
@@ -419,7 +436,7 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
 
   const additions = detail?.files.reduce((sum, file) => sum + file.additions, 0) ?? 0;
   const deletions = detail?.files.reduce((sum, file) => sum + file.deletions, 0) ?? 0;
-  const reviewLabel = detail?.myReview ? REVIEW_LABEL[detail.myReview] : undefined;
+  const myBadge = detail?.myReview ? MY_REVIEW_BADGE[detail.myReview] : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
@@ -497,9 +514,15 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
                     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>{" "}
                     <span className="text-destructive">−{deletions}</span>
                   </span>
-                  {reviewLabel ? (
-                    <span className="rounded border border-border px-1.5 py-px text-foreground">
-                      {reviewLabel}
+                  {myBadge ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold",
+                        myBadge.className,
+                      )}
+                    >
+                      <Icon name={myBadge.icon} className="size-3.5" />
+                      {myBadge.label}
                     </span>
                   ) : null}
                   {detail.state !== "open" ? (
