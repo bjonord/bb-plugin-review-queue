@@ -261,6 +261,138 @@ function DetailStamp({
   );
 }
 
+const REVIEWER_LOOK: Record<string, { label: string; className: string; icon: string }> = {
+  APPROVED: { label: "Approved", className: "text-emerald-600 dark:text-emerald-400", icon: "Check" },
+  CHANGES_REQUESTED: { label: "Changes requested", className: "text-destructive", icon: "X" },
+  COMMENTED: { label: "Commented", className: "text-muted-foreground", icon: "MessageSquare" },
+  DISMISSED: { label: "Dismissed", className: "text-muted-foreground", icon: "RotateCcw" },
+};
+
+function ReviewersPanel({ detail }: { detail: PrDetail }) {
+  const { reviewers, pendingReviewers } = detail;
+  return (
+    <section className="rounded-lg border border-border bg-card px-4 py-3">
+      <h2 className="text-xs font-medium text-muted-foreground">Reviews</h2>
+      {reviewers.length === 0 && pendingReviewers.length === 0 ? (
+        <p className="mt-2 text-sm text-muted-foreground">No reviews or review requests yet.</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5 text-sm">
+          {reviewers.map((reviewer) => {
+            const look = REVIEWER_LOOK[reviewer.state] ?? REVIEWER_LOOK.COMMENTED;
+            return (
+              <li key={reviewer.login} className="flex items-center gap-2">
+                <Icon name={look.icon} className={cn("size-3.5 shrink-0", look.className)} />
+                <span className="min-w-0 truncate font-medium">{reviewer.login}</span>
+                <span className={cn("text-xs", look.className)}>{look.label}</span>
+                {reviewer.submittedAt ? (
+                  <span
+                    className="ml-auto shrink-0 text-xs text-muted-foreground"
+                    title={new Date(reviewer.submittedAt).toLocaleString()}
+                  >
+                    {timeAgo(reviewer.submittedAt)} ago
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
+          {pendingReviewers.map((pending) => (
+            <li key={`${pending.isTeam}:${pending.name}`} className="flex items-center gap-2">
+              <Icon name="Clock" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="min-w-0 truncate font-medium">
+                {pending.name}
+                {pending.isTeam ? <span className="font-normal text-muted-foreground"> (team)</span> : null}
+              </span>
+              <span className="text-xs text-amber-600 dark:text-amber-400">Awaiting review</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+type CheckState = PrDetail["checks"][number]["state"];
+
+const CHECK_LOOK: Record<CheckState, { label: string; className: string; icon: string }> = {
+  failure: { label: "failing", className: "text-destructive", icon: "X" },
+  pending: { label: "running", className: "text-amber-600 dark:text-amber-400", icon: "TimeSchedule" },
+  success: { label: "passed", className: "text-emerald-600 dark:text-emerald-400", icon: "Check" },
+  neutral: { label: "neutral", className: "text-muted-foreground", icon: "RotateCcw" },
+  skipped: { label: "skipped", className: "text-muted-foreground", icon: "ArrowReloadHorizontal" },
+};
+
+function CheckRow({ check }: { check: PrDetail["checks"][number] }) {
+  const look = CHECK_LOOK[check.state];
+  const content = (
+    <>
+      <Icon name={look.icon} className={cn("size-3.5 shrink-0", look.className)} />
+      <span className="min-w-0 truncate">{check.name}</span>
+      {check.description ? (
+        <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground md:inline">
+          {check.description}
+        </span>
+      ) : null}
+      {check.url ? <Icon name="ExternalLink" className="ml-auto size-3 shrink-0 text-muted-foreground" /> : null}
+    </>
+  );
+  return (
+    <li>
+      {check.url ? (
+        <UrlLink href={check.url} className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-accent">
+          {content}
+        </UrlLink>
+      ) : (
+        <div className="flex items-center gap-2 px-1 py-0.5">{content}</div>
+      )}
+    </li>
+  );
+}
+
+function ChecksPanel({ checks }: { checks: PrDetail["checks"] }) {
+  const counts = (Object.keys(CHECK_LOOK) as CheckState[])
+    .map((state) => ({ state, count: checks.filter((check) => check.state === state).length }))
+    .filter(({ count }) => count > 0);
+  const urgent = checks.filter((check) => check.state === "failure" || check.state === "pending");
+  const rest = checks.filter((check) => check.state !== "failure" && check.state !== "pending");
+  return (
+    <section className="rounded-lg border border-border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="text-xs font-medium text-muted-foreground">Checks</h2>
+        {counts.map(({ state, count }) => (
+          <span key={state} className={cn("text-xs font-medium", CHECK_LOOK[state].className)}>
+            {count} {CHECK_LOOK[state].label}
+          </span>
+        ))}
+      </div>
+      {checks.length === 0 ? (
+        <p className="mt-2 text-sm text-muted-foreground">No checks reported on the latest commit.</p>
+      ) : (
+        <>
+          {urgent.length > 0 ? (
+            <ul className="mt-2 space-y-0.5 text-sm">
+              {urgent.map((check) => (
+                <CheckRow key={check.name} check={check} />
+              ))}
+            </ul>
+          ) : null}
+          {rest.length > 0 ? (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                {urgent.length === 0 ? `All ${rest.length} checks` : `${rest.length} other checks`}
+              </summary>
+              <ul className="mt-1 space-y-0.5 text-sm">
+                {rest.map((check) => (
+                  <CheckRow key={check.name} check={check} />
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function PrReviewPage({ repo, number }: { repo: string; number: number }) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
@@ -379,6 +511,10 @@ export function PrReviewPage({ repo, number }: { repo: string; number: number })
                   </UrlLink>
                 </div>
               </header>
+              <div className="grid gap-4 md:grid-cols-2">
+                <ReviewersPanel detail={detail} />
+                <ChecksPanel checks={detail.checks} />
+              </div>
               {detail.body.trim() !== "" ? (
                 <details open className="rounded-lg border border-border bg-card px-4 py-3">
                   <summary className="cursor-pointer text-xs font-medium text-muted-foreground">

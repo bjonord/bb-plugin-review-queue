@@ -29,7 +29,7 @@ The **My PRs** tab lists your own open PRs in four columns: **Needs your action*
 
 ## Review in bb
 
-Click a PR title or its **Review** button to open it inside bb: the description, every changed file in bb's diff viewer (unified or split), and a review box with **Approve**, **Request changes** and **Comment**. The review is sent with your `gh` login and recorded against the commit you were looking at. If new commits arrived in the meantime, GitHub shows your review as being on that older commit. The arrow icon opens the PR on GitHub instead.
+Click a PR title or its **Review** button to open it inside bb: who has reviewed it and whose review is still awaited, the state of every check and automation on the latest commit (failing and running ones first, each linked to its run), the description, every changed file in bb's diff viewer (unified or split), and a review box with **Approve**, **Request changes** and **Comment**. The review is sent with your `gh` login and recorded against the commit you were looking at. If new commits arrived in the meantime, GitHub shows your review as being on that older commit. The arrow icon opens the PR on GitHub instead.
 
 ## Your team
 

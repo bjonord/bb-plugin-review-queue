@@ -124,6 +124,18 @@ const prDetailSchema = z.object({
   lastCommitAt: z.string().nullable(),
   stamp: z.object({ login: z.string(), icon: z.string() }).nullable(),
   stampReview: z.string().nullable(),
+  reviewers: z.array(
+    z.object({ login: z.string(), state: z.string(), submittedAt: z.string().nullable() }),
+  ),
+  pendingReviewers: z.array(z.object({ name: z.string(), isTeam: z.boolean() })),
+  checks: z.array(
+    z.object({
+      name: z.string(),
+      state: z.enum(["success", "failure", "pending", "skipped", "neutral"]),
+      url: z.string().nullable(),
+      description: z.string().nullable(),
+    }),
+  ),
   files: z.array(prFileSchema),
 });
 export type PrDetail = z.infer<typeof prDetailSchema>;
@@ -196,6 +208,120 @@ query($q: String!, $after: String) {
 // its 10 second limit (HTTP 502/504), so search in smaller pages.
 const SEARCH_PAGE = 25;
 const SEARCH_MAX_PAGES = 2;
+const PR_STATUS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewRequests(first: 30) {
+        nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } ... on Bot { login } ... on Mannequin { login } } }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            committedDate
+            statusCheckRollup {
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl title checkSuite { workflowRun { workflow { name } } } }
+                  ... on StatusContext { context state targetUrl description }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+type RawStatusPr = {
+  reviewRequests: {
+    nodes: { requestedReviewer: { __typename: string; login?: string; name?: string } | null }[];
+  };
+  commits: {
+    nodes: {
+      commit: {
+        committedDate: string;
+        statusCheckRollup: {
+          contexts: {
+            nodes: {
+              __typename: string;
+              name?: string;
+              status?: string;
+              conclusion?: string | null;
+              detailsUrl?: string | null;
+              title?: string | null;
+              checkSuite?: { workflowRun: { workflow: { name: string } } | null } | null;
+              context?: string;
+              state?: string;
+              targetUrl?: string | null;
+              description?: string | null;
+            }[];
+          };
+        } | null;
+      };
+    }[];
+  };
+};
+
+type CheckItem = PrDetail["checks"][number];
+
+const CHECK_ORDER: Record<CheckItem["state"], number> = {
+  failure: 0,
+  pending: 1,
+  success: 2,
+  neutral: 3,
+  skipped: 4,
+};
+
+function checkItems(raw: RawStatusPr | null): CheckItem[] {
+  const nodes = raw?.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+  const byName = new Map<string, CheckItem>();
+  for (const node of nodes) {
+    let item: CheckItem;
+    if (node.__typename === "CheckRun") {
+      const workflow = node.checkSuite?.workflowRun?.workflow.name;
+      const conclusion = node.conclusion ?? "";
+      const state: CheckItem["state"] =
+        node.status !== "COMPLETED"
+          ? "pending"
+          : conclusion === "SUCCESS"
+            ? "success"
+            : conclusion === "SKIPPED"
+              ? "skipped"
+              : ["NEUTRAL", "CANCELLED", "STALE"].includes(conclusion)
+                ? "neutral"
+                : "failure";
+      item = {
+        name: workflow ? `${workflow} / ${node.name}` : (node.name ?? "check"),
+        state,
+        url: node.detailsUrl ?? null,
+        description: node.title ?? null,
+      };
+    } else {
+      const state: CheckItem["state"] =
+        node.state === "SUCCESS"
+          ? "success"
+          : node.state === "PENDING" || node.state === "EXPECTED"
+            ? "pending"
+            : "failure";
+      item = {
+        name: node.context ?? "status",
+        state,
+        url: node.targetUrl ?? null,
+        description: node.description ?? null,
+      };
+    }
+    // A workflow that ran for several events lists the same job twice; keep the most telling one.
+    const seen = byName.get(item.name);
+    if (!seen || CHECK_ORDER[item.state] < CHECK_ORDER[seen.state]) byName.set(item.name, item);
+  }
+  return [...byName.values()].sort(
+    (a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state] || a.name.localeCompare(b.name),
+  );
+}
+
 const SEARCH_QUERY = `
 query($q: String!, $me: String!, $after: String) {
   search(query: $q, type: ISSUE, first: ${SEARCH_PAGE}, after: $after) {
@@ -431,7 +557,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function prDetail(repo: string, number: number): Promise<PrDetail> {
     const base = `repos/${repo}/pulls/${number}`;
-    const [prOut, filesOut, reviewsOut, loginOut] = await Promise.all([
+    const [owner, name] = repo.split("/");
+    const [prOut, filesOut, reviewsOut, loginOut, statusOut] = await Promise.all([
       gh([
         "api",
         base,
@@ -445,24 +572,50 @@ export default async function plugin(bb: BbPluginApi) {
         "--jq",
         ".[] | {path: .filename, previousPath: .previous_filename, status, additions, deletions, patch}",
       ]),
-      gh(["api", "--paginate", `${base}/reviews?per_page=100`, "--jq", ".[] | {user: .user.login, state}"]),
+      gh([
+        "api",
+        "--paginate",
+        `${base}/reviews?per_page=100`,
+        "--jq",
+        ".[] | {user: .user.login, state, submittedAt: .submitted_at}",
+      ]),
       snapshot.login ? Promise.resolve(snapshot.login) : gh(["api", "user", "--jq", ".login"]),
+      // Reviewers and checks are extras: the page still loads if this query fails.
+      gh([
+        "api",
+        "graphql",
+        "-f",
+        `query=${PR_STATUS_QUERY}`,
+        "-f",
+        `owner=${owner}`,
+        "-f",
+        `name=${name}`,
+        "-F",
+        `number=${number}`,
+      ]).catch((error) => {
+        bb.log.warn(`PR status query failed: ${String(error)}`);
+        return "";
+      }),
     ]);
     const pr = JSON.parse(prOut) as Omit<
       PrDetail,
-      "repo" | "number" | "files" | "myReview" | "viewerIsAuthor" | "lastCommitAt"
+      | "repo"
+      | "number"
+      | "files"
+      | "myReview"
+      | "viewerIsAuthor"
+      | "lastCommitAt"
+      | "reviewers"
+      | "pendingReviewers"
+      | "checks"
     > & {
       body: string | null;
     };
-    const lastCommitAt =
-      (
-        await gh([
-          "api",
-          `repos/${repo}/commits/${pr.headSha}`,
-          "--jq",
-          ".commit.committer.date",
-        ]).catch(() => "")
-      ).trim() || null;
+    const statusPr = statusOut
+      ? ((JSON.parse(statusOut) as { data?: { repository?: { pullRequest?: RawStatusPr } } }).data
+          ?.repository?.pullRequest ?? null)
+      : null;
+    const lastCommitAt = statusPr?.commits.nodes[0]?.commit.committedDate ?? null;
     const jsonLines = <T>(out: string): T[] =>
       out
         .split("\n")
@@ -477,7 +630,9 @@ export default async function plugin(bb: BbPluginApi) {
       patch: file.patch ?? null,
     }));
     const me = loginOut.trim().toLowerCase();
-    const allReviews = jsonLines<{ user: string | null; state: string }>(reviewsOut);
+    const allReviews = jsonLines<{ user: string | null; state: string; submittedAt: string | null }>(
+      reviewsOut,
+    );
     const mine = allReviews.filter(
       (review) => review.user?.toLowerCase() === me && review.state !== "COMMENTED",
     );
@@ -489,6 +644,25 @@ export default async function plugin(bb: BbPluginApi) {
       stampReviews.filter((review) => review.state !== "COMMENTED").at(-1)?.state ??
       stampReviews.at(-1)?.state ??
       null;
+    // One row per reviewer: their latest approve or request changes, else their latest comment.
+    const author = normalizeLogin(pr.author);
+    const latestByReviewer = new Map<string, PrDetail["reviewers"][number]>();
+    for (const review of allReviews) {
+      const login = normalizeLogin(review.user ?? "");
+      if (!login || login === author || review.state === "PENDING") continue;
+      const seen = latestByReviewer.get(login);
+      if (seen && seen.state !== "COMMENTED" && review.state === "COMMENTED") continue;
+      latestByReviewer.set(login, { login, state: review.state, submittedAt: review.submittedAt });
+    }
+    const reviewers = [...latestByReviewer.values()].sort((a, b) =>
+      (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""),
+    );
+    const pendingReviewers = (statusPr?.reviewRequests.nodes ?? []).flatMap(({ requestedReviewer }) => {
+      if (!requestedReviewer) return [];
+      const isTeam = requestedReviewer.__typename === "Team";
+      const label = isTeam ? requestedReviewer.name : requestedReviewer.login;
+      return label ? [{ name: isTeam ? label : normalizeLogin(label), isTeam }] : [];
+    });
     return {
       ...pr,
       body: pr.body ?? "",
@@ -499,6 +673,9 @@ export default async function plugin(bb: BbPluginApi) {
       lastCommitAt,
       stamp,
       stampReview,
+      reviewers,
+      pendingReviewers,
+      checks: checkItems(statusPr),
       files,
     };
   }
