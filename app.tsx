@@ -488,7 +488,9 @@ function RefreshButton() {
 
 function ViewTabs({ active, snapshot }: { active: "review" | "mine"; snapshot: Snapshot | null }) {
   const navigate = useBbNavigate();
-  const reviewCount = snapshot?.pullRequests.length;
+  // Only PRs that ask for you by name. Team requests and re-reviews stay in
+  // the list but do not count, so the number means "someone is waiting on me".
+  const reviewCount = snapshot ? directRequests(snapshot).length : undefined;
   const mineCount = snapshot?.myPullRequests?.length;
   const tab = (id: "review" | "mine", label: string, count: number | undefined) => (
     <button
@@ -792,11 +794,15 @@ function QueueList() {
   );
 }
 
+function directRequests(snapshot: Snapshot) {
+  return snapshot.pullRequests.filter((pr) => pr.requestedVia === "you");
+}
+
 function useQueueBadge() {
   const { snapshot } = useQueue();
   const now = useNow();
   if (!snapshot) return null;
-  const direct = snapshot.pullRequests.filter((pr) => pr.requestedVia !== "team");
+  const direct = directRequests(snapshot);
   if (direct.length === 0) return null;
   const stale = direct.some((pr) => now - new Date(waitingSince(pr)).getTime() > DAY_MS);
   return {
